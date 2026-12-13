@@ -129,11 +129,13 @@ def extract(rows: list) -> tuple:
         strike = parse_number(r[COL["strike"]])
         if not np.isfinite(strike) or strike <= 0:
             continue
-        venc = parse_expiration(r[0] if r else "")
+        # A data nem sempre vem explícita no arquivo: o símbolo da opção
+        # (ex.: QQQ261213C00635000) é a fonte mais confiável do vencimento.
+        venc = expiration_from_symbol(r[1] if len(r) > 1 else "")
         if not venc:
-            # 0DTE e blocos seguintes costumam vir com a coluna A vazia:
-            # tenta extrair do símbolo da call (ex.: QQQ261213C00635000)
-            venc = expiration_from_symbol(r[1] if len(r) > 1 else "")
+            venc = expiration_from_symbol(r[12] if len(r) > 12 else "")  # símbolo da put
+        if not venc:
+            venc = parse_expiration(r[0] if r else "")
         if venc:
             ultimo_vencimento = venc
         else:
@@ -157,14 +159,28 @@ def extract(rows: list) -> tuple:
 
 
 def expiration_from_symbol(symbol) -> str:
-    """QQQ261213C00635000 -> 2026-12-13 (também aceita ^NDX/SPXW etc.)."""
-    m = re.search(r"(\d{2})(\d{2})(\d{2})[CP]\d", str(symbol or ""))
+    """Extrai o vencimento do símbolo da opção, em vários formatos:
+    QQQ261213C00635000, QQQ 261213C635, QQQ Dec 13 2026 635 Call, 13/12/2026."""
+    texto = str(symbol or "").strip()
+    if not texto:
+        return ""
+    m = re.search(r"(\d{2})(\d{2})(\d{2})\s*[CP]\b", texto)
     if not m:
-        return ""
-    yy, mm, dd = (int(g) for g in m.groups())
-    if not (1 <= mm <= 12 and 1 <= dd <= 31):
-        return ""
-    return f"20{yy:02d}-{mm:02d}-{dd:02d}"
+        m = re.search(r"(\d{2})(\d{2})(\d{2})[CP]\d", texto)
+    if m:
+        yy, mm, dd = (int(g) for g in m.groups())
+        if 1 <= mm <= 12 and 1 <= dd <= 31:
+            return f"20{yy:02d}-{mm:02d}-{dd:02d}"
+    meses = {"jan": 1, "feb": 2, "fev": 2, "mar": 3, "apr": 4, "abr": 4,
+             "may": 5, "mai": 5, "jun": 6, "jul": 7, "aug": 8, "ago": 8,
+             "sep": 9, "set": 9, "oct": 10, "out": 10, "nov": 11, "dec": 12, "dez": 12}
+    m = re.search(r"([A-Za-z]{3})[a-z]*\s+(\d{1,2})[, ]+(\d{4})", texto)
+    if m and m.group(1).lower() in meses:
+        return f"{int(m.group(3)):04d}-{meses[m.group(1).lower()]:02d}-{int(m.group(2)):02d}"
+    m = re.search(r"(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})", texto)
+    if m and m.group(2).lower() in meses:
+        return f"{int(m.group(3)):04d}-{meses[m.group(2).lower()]:02d}-{int(m.group(1)):02d}"
+    return parse_expiration(texto)
 
 
 def parse_expiration(value) -> str:
@@ -326,9 +342,21 @@ def main() -> None:
 
     vencimentos = sorted(v for v in df["vencimento"].dropna().unique() if str(v).strip())
     if len(vencimentos) > 1:
+        from datetime import date as _date
+        def _rotulo(v):
+            try:
+                dte = (_date.fromisoformat(str(v)[:10]) - _date.today()).days
+            except ValueError:
+                return str(v)
+            if dte == 0:
+                return f"{v} (0DTE — hoje)"
+            if dte == 1:
+                return f"{v} (1 dia)"
+            return f"{v} ({dte} dias)" if dte > 1 else str(v)
         escolha = st.selectbox(
             "Vencimento para analisar",
             options=vencimentos + ["Todos os vencimentos (somar)"],
+            format_func=lambda v: _rotulo(v) if v in vencimentos else v,
             index=0, key="vencimento",
             help="O arquivo tem vários vencimentos; escolha qual entra nos gráficos.")
         if escolha != "Todos os vencimentos (somar)":
