@@ -402,28 +402,6 @@ def main() -> None:
     st.plotly_chart(bar_chart(res, "gex", "GEX — Gamma por strike", spot,
                               s["call_wall"], s["put_wall"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_gex")
-    d_acum = res.sort_values("strike")
-    fig_acum = go.Figure(go.Scatter(
-        x=d_acum["strike"], y=d_acum["gex_acumulado"], mode="lines",
-        line=dict(color="#00e5ff", width=3), fill="tozeroy",
-        fillcolor="rgba(0,229,255,0.15)",
-        hovertemplate="Strike %{x:,.0f}<br>GEX acumulado %{y:,.0f}<extra></extra>"))
-    fig_acum.add_vline(x=spot, line_color="#ffffff", line_width=2.5, line_dash="dash",
-                       annotation_text="Spot", annotation_position="top")
-    fig_acum.add_vline(x=s["call_wall"], line_color=UP, line_width=2.5, line_dash="dashdot",
-                       annotation_text="Call Wall", annotation_position="top")
-    fig_acum.add_vline(x=s["put_wall"], line_color=DOWN, line_width=2.5, line_dash="dashdot",
-                       annotation_text="Put Wall", annotation_position="top")
-    fig_acum.update_layout(
-        title="GEX ACUMULADO — soma por strike",
-        xaxis_title="Strike", height=430, template="plotly_dark",
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(255,255,255,0.06)",
-        margin=dict(l=10, r=10, t=50, b=10), font=dict(color="#ffffff", size=13),
-        xaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.45)"),
-        yaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.55)", zerolinewidth=1.5),
-        showlegend=False)
-    st.plotly_chart(fig_acum, use_container_width=True,
-                    config={"displayModeBar": False}, key="chart_gex_acumulado")
     st.plotly_chart(bar_chart(res, "dex", "DEX — Delta por strike", spot, s["call_wall"], s["put_wall"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_dex")
     st.plotly_chart(bar_chart(res, "vex_chart", "VANNA (VEX) — por strike", spot, s["call_wall"], s["put_wall"]),
