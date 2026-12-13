@@ -122,13 +122,23 @@ def extract(rows: list) -> tuple:
 
     data_rows = rows[header_idx + 1:] if header_idx is not None else rows
     records = []
+    ultimo_vencimento = ""
     for r in data_rows:
         if len(r) <= COL["strike"]:
             continue
         strike = parse_number(r[COL["strike"]])
         if not np.isfinite(strike) or strike <= 0:
             continue
-        rec = {"strike": strike, "vencimento": parse_expiration(r[0] if r else "")}
+        venc = parse_expiration(r[0] if r else "")
+        if not venc:
+            # 0DTE e blocos seguintes costumam vir com a coluna A vazia:
+            # tenta extrair do símbolo da call (ex.: QQQ261213C00635000)
+            venc = expiration_from_symbol(r[1] if len(r) > 1 else "")
+        if venc:
+            ultimo_vencimento = venc
+        else:
+            venc = ultimo_vencimento  # preenche para baixo, como na planilha mesclada
+        rec = {"strike": strike, "vencimento": venc}
         for key, idx in COL.items():
             if key == "strike":
                 continue
@@ -144,6 +154,17 @@ def extract(rows: list) -> tuple:
     numericas = [c for c in df.columns if c != "vencimento"]
     df[numericas] = df[numericas].fillna(0.0)
     return spot, df
+
+
+def expiration_from_symbol(symbol) -> str:
+    """QQQ261213C00635000 -> 2026-12-13 (também aceita ^NDX/SPXW etc.)."""
+    m = re.search(r"(\d{2})(\d{2})(\d{2})[CP]\d", str(symbol or ""))
+    if not m:
+        return ""
+    yy, mm, dd = (int(g) for g in m.groups())
+    if not (1 <= mm <= 12 and 1 <= dd <= 31):
+        return ""
+    return f"20{yy:02d}-{mm:02d}-{dd:02d}"
 
 
 def parse_expiration(value) -> str:
