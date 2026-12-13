@@ -1,0 +1,306 @@
+"""QQQ GEX / DEX / Vanna — réplica dos cálculos da planilha "grafico QQQ".
+
+Importação igual à planilha: cole (ou envie CSV/XLSX) os dados da cadeia de
+opções no mesmo formato que preenche até a coluna V da Página1:
+  linha 1: nome do ativo / Last
+  linha 2: data / spot em B2
+  linha 3: cabeçalhos (Expiration Date ... Strike ... Open Interest)
+  linha 4+: um strike por linha, calls em A:K, Strike em L, puts em M:V
+
+Cálculos replicados das fórmulas da planilha (colunas W:AK):
+  GEX call = Gamma_call * OI_call * Volume_call * 100 * spot^2 * 0,01
+  GEX put  = Gamma_put  * OI_put  * Volume_put  * 100 * spot^2 * 0,01
+  GEX      = GEX call - GEX put
+  DEX call = Delta_call * OI_call * Volume_call * 100
+  DEX put  = Delta_put  * OI_put  * Volume_put  * 100
+  DEX      = DEX call + DEX put
+  d1 call  = NORM.S.INV(Delta_call)          d1 put = NORM.S.INV(Delta_put + 1)
+  Vanna call = -pdf(d1c) * (d1c - IV_call) / IV_call * OI_call
+  Vanna put  = -pdf(d1p) * (d1p - IV_put)  / IV_put  * OI_put
+  VEX = Vanna call - Vanna put   (gráfico exclui strikes com IV = 0, como na planilha)
+"""
+from __future__ import annotations
+
+import csv
+import io
+import math
+import re
+from pathlib import Path
+from statistics import NormalDist
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+
+_NORM = NormalDist()
+UP, DOWN = "#10b981", "#ef4444"
+
+# Posições (0-based) das colunas A:V da planilha
+COL = {
+    "call_volume": 6, "call_iv": 7, "call_delta": 8, "call_gamma": 9, "call_oi": 10,
+    "strike": 11,
+    "put_volume": 17, "put_iv": 18, "put_delta": 19, "put_gamma": 20, "put_oi": 21,
+}
+EXPECTED_HEADERS = {11: "Strike", 10: "Open Interest", 21: "Open Interest"}
+
+
+def parse_number(value) -> float:
+    """Aceita 635.73, 635,73, 1.234,56, 41.919.749, %, espaços e vazio."""
+    if value is None:
+        return np.nan
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        return float(value)
+    s = str(value).strip().replace("%", "").replace(" ", "")
+    if s in ("", "-", "--"):
+        return np.nan
+    if "," in s and "." in s:
+        # último separador é o decimal
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
+        s = s.replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return np.nan
+
+
+def _split_line(line: str) -> list:
+    if "\t" in line:
+        return line.split("\t")
+    delim = ";" if ";" in line else ","
+    return next(csv.reader([line], delimiter=delim))
+
+
+def parse_text(text: str) -> list:
+    """Texto colado (TSV/CSV/;) -> lista de linhas (listas de células)."""
+    return [_split_line(l) for l in text.replace("\r\n", "\n").split("\n") if l.strip()]
+
+
+def parse_upload(name: str, data: bytes) -> list:
+    if name.lower().endswith((".xlsx", ".xls")):
+        df = pd.read_excel(io.BytesIO(data), header=None, dtype=object)
+        return df.where(pd.notna(df), "").values.tolist()
+    for enc in ("utf-8-sig", "latin-1"):
+        try:
+            return parse_text(data.decode(enc))
+        except UnicodeDecodeError:
+            continue
+    raise ValueError("Não consegui ler o arquivo (codificação desconhecida).")
+
+
+def extract(rows: list) -> tuple:
+    """Localiza cabeçalho/spot e devolve (spot, DataFrame de strikes).
+
+    Aceita colar a planilha inteira (linhas 1-3 + dados), só cabeçalho+dados
+    ou só os dados. As colunas são lidas pela POSIÇÃO (A:V), igual à planilha.
+    """
+    if not rows:
+        raise ValueError("Nenhum dado importado.")
+
+    header_idx = None
+    for i, r in enumerate(rows[:10]):
+        cells = [str(c).strip().lower() for c in r]
+        if "strike" in cells and cells.count("open interest") >= 1:
+            header_idx = i
+            break
+
+    spot = np.nan
+    # Spot em B2 quando as 2 linhas de info vêm junto (cabeçalho na linha 3)
+    if header_idx is not None and header_idx >= 2 and len(rows[1]) > 1:
+        spot = parse_number(rows[1][1])
+    if not np.isfinite(spot):
+        for r in rows[:3]:
+            for c in r:
+                m = re.search(r"Last:\s*([\d.,]+)", str(c))
+                if m:
+                    spot = parse_number(m.group(1))
+                    break
+
+    data_rows = rows[header_idx + 1:] if header_idx is not None else rows
+    records = []
+    for r in data_rows:
+        if len(r) <= COL["strike"]:
+            continue
+        strike = parse_number(r[COL["strike"]])
+        if not np.isfinite(strike) or strike <= 0:
+            continue
+        rec = {"strike": strike}
+        for key, idx in COL.items():
+            if key == "strike":
+                continue
+            rec[key] = parse_number(r[idx]) if idx < len(r) else np.nan
+        records.append(rec)
+
+    if not records:
+        raise ValueError(
+            "Não encontrei strikes válidos. Confira se os dados estão no mesmo "
+            "formato da planilha (calls A:K, Strike na coluna L, puts M:V)."
+        )
+    df = pd.DataFrame(records).fillna(0.0)
+    return spot, df
+
+
+def _norm_inv(p: float) -> float:
+    if not (0.0 < p < 1.0):
+        return np.nan
+    return _NORM.inv_cdf(p)
+
+
+def _pdf(x: float) -> float:
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def compute(df: pd.DataFrame, spot: float) -> pd.DataFrame:
+    """Réplica exata das fórmulas W:AK da planilha."""
+    out = df.copy()
+    out["gex_call"] = out["call_gamma"] * out["call_oi"] * out["call_volume"] * 100 * spot ** 2 * 0.01
+    out["gex_put"] = out["put_gamma"] * out["put_oi"] * out["put_volume"] * 100 * spot ** 2 * 0.01
+    out["gex"] = out["gex_call"] - out["gex_put"]
+    out["dex_call"] = out["call_delta"] * out["call_oi"] * out["call_volume"] * 100
+    out["dex_put"] = out["put_delta"] * out["put_oi"] * out["put_volume"] * 100
+    out["dex"] = out["dex_call"] + out["dex_put"]
+
+    d1c = out["call_delta"].map(_norm_inv)
+    d1p = (out["put_delta"] + 1).map(_norm_inv)
+
+    def vanna(d1, iv, oi):
+        return [
+            (-_pdf(a) * (a - b) / b * c) if (np.isfinite(a) and b > 0) else 0.0
+            for a, b, c in zip(d1, iv, oi)
+        ]
+
+    out["vanna_call"] = vanna(d1c, out["call_iv"], out["call_oi"])
+    out["vanna_put"] = vanna(d1p, out["put_iv"], out["put_oi"])
+    out["vex"] = out["vanna_call"] - out["vanna_put"]
+    # Como na planilha (coluna AM): gráfico de VEX exclui IV = 0 em qualquer lado
+    out["vex_chart"] = np.where((out["call_iv"] == 0) | (out["put_iv"] == 0), np.nan, out["vex"])
+    return out
+
+
+def summary(res: pd.DataFrame, spot: float) -> dict:
+    """Cartões iguais aos da planilha (mesmos intervalos das fórmulas)."""
+    # NET DEX = SUM(AB4:AB199)+SUM(AC4:AC199); NET VEX = SUM(AK4:AK199)
+    head = res.iloc[:196]
+    net_dex = float(head["dex_call"].sum() + head["dex_put"].sum())
+    net_vex = float(head["vex"].sum())
+    # CALL/PUT WALL: INDEX(L5:L250, MATCH(MAX/MIN(Y4:Y250), Y4:Y250, 0))
+    gex_range = res["gex"].iloc[:247]
+    strikes = res["strike"].tolist()
+
+    def wall(idx):
+        pos = idx + 1  # L5 começa uma linha depois de Y4, como na planilha
+        return float(strikes[pos]) if pos < len(strikes) else float(strikes[idx])
+
+    call_wall = wall(int(np.argmax(gex_range.values)))
+    put_wall = wall(int(np.argmin(gex_range.values)))
+    return {"spot": spot, "call_wall": call_wall, "put_wall": put_wall,
+            "net_dex": net_dex, "net_vex": net_vex, "net_gex": float(res["gex"].sum())}
+
+
+def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
+              call_wall=None, put_wall=None) -> go.Figure:
+    d = res.dropna(subset=[col])
+    colors = [UP if v >= 0 else DOWN for v in d[col]]
+    fig = go.Figure(go.Bar(
+        x=d["strike"], y=d[col], marker_color=colors,
+        hovertemplate="Strike %{x:,.0f}<br>%{y:,.0f}<extra></extra>"))
+    fig.add_vline(x=spot, line_color="#ffffff", line_dash="dash",
+                  annotation_text="Spot", annotation_position="top")
+    if call_wall:
+        fig.add_vline(x=call_wall, line_color=UP, line_dash="dashdot",
+                      annotation_text="Call Wall", annotation_position="top")
+    if put_wall:
+        fig.add_vline(x=put_wall, line_color=DOWN, line_dash="dashdot",
+                      annotation_text="Put Wall", annotation_position="top")
+    fig.update_layout(
+        title=title, xaxis_title="Strike", height=430,
+        template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.02)", margin=dict(l=10, r=10, t=50, b=10),
+        showlegend=False)
+    return fig
+
+
+def main() -> None:
+    st.set_page_config(page_title="QQQ GEX / DEX / Vanna", layout="wide")
+    st.title("QQQ — GEX · DEX · Vanna")
+    st.caption(
+        "Cole os dados da cadeia de opções no mesmo formato da planilha "
+        "(até a coluna V: calls A:K, Strike em L, puts M:V) ou envie o arquivo CSV/XLSX.")
+
+    rows = None
+    # Formulário: colar/enviar NÃO dispara rerun a cada tecla (evita o erro
+    # "removeChild" do frontend do Streamlit ao trocar o layout da página).
+    with st.form("importar_dados"):
+        tab_paste, tab_upload = st.tabs(["Colar dados", "Enviar arquivo"])
+        with tab_paste:
+            text = st.text_area("Cole aqui (Ctrl+V) os dados copiados da fonte/planilha",
+                                height=160, key="paste")
+        with tab_upload:
+            up = st.file_uploader("Arquivo CSV ou XLSX no formato da planilha",
+                                  type=["csv", "xlsx", "xls", "txt"], key="upload")
+        enviado = st.form_submit_button("Calcular GEX / DEX / Vanna")
+    if enviado:
+        if up is not None:
+            rows = parse_upload(up.name, up.getvalue())
+        elif text.strip():
+            rows = parse_text(text)
+
+    if st.button("Usar dados de exemplo", key="exemplo"):
+        example = Path(__file__).with_name("dados_exemplo.csv")
+        rows = parse_text(example.read_text(encoding="utf-8"))
+        st.session_state["rows"] = rows
+    elif rows is not None:
+        st.session_state["rows"] = rows
+    rows = st.session_state.get("rows")
+
+    if not rows:
+        st.info("Importe os dados ou clique em **Usar dados de exemplo** para ver os gráficos.")
+        return
+
+    try:
+        spot, df = extract(rows)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+
+    spot = st.number_input("Spot do QQQ (B2 da planilha)", min_value=0.0,
+                           value=float(spot) if np.isfinite(spot) else 0.0, step=0.01, key="spot")
+    if spot <= 0:
+        st.warning("Informe o spot do QQQ para calcular GEX/DEX/Vanna.")
+        return
+
+    with st.expander(f"Prévia dos dados importados ({len(df)} strikes)", expanded=False):
+        st.dataframe(df.head(20), hide_index=True, use_container_width=True)
+
+    res = compute(df, spot)
+    s = summary(res, spot)
+    c1, c2, c3, c4, c5 = st.columns(5)
+    c1.metric("QQQ spot", f"{s['spot']:,.2f}")
+    c2.metric("Call Wall", f"{s['call_wall']:,.0f}")
+    c3.metric("Put Wall", f"{s['put_wall']:,.0f}")
+    c4.metric("Net DEX", f"{s['net_dex']:,.0f}")
+    c5.metric("Net VEX", f"{s['net_vex']:,.0f}")
+
+    st.plotly_chart(bar_chart(res, "gex", "GEX — Gamma por strike", spot,
+                              s["call_wall"], s["put_wall"]),
+                    use_container_width=True, config={"displayModeBar": False}, key="chart_gex")
+    st.plotly_chart(bar_chart(res, "dex", "DEX — Delta por strike", spot),
+                    use_container_width=True, config={"displayModeBar": False}, key="chart_dex")
+    st.plotly_chart(bar_chart(res, "vex_chart", "VANNA (VEX) — por strike", spot),
+                    use_container_width=True, config={"displayModeBar": False}, key="chart_vex")
+
+    st.download_button(
+        "Baixar resultados por strike (CSV)",
+        data=res.to_csv(index=False).encode("utf-8"),
+        file_name="qqq_gex_dex_vanna.csv", mime="text/csv")
+    st.caption(
+        "Cálculos replicados das fórmulas da planilha grafico QQQ (GEX/DEX usam "
+        "Gamma/Delta × Open Interest × Volume; Vanna exclui strikes com IV = 0 no gráfico).")
+
+
+if __name__ == "__main__":
+    main()
