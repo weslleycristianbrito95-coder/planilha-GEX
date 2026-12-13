@@ -34,7 +34,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 _NORM = NormalDist()
-UP, DOWN = "#10b981", "#ef4444"
+UP, DOWN = "#00ff88", "#ff2d55"  # verde/vermelho vivos, bem visíveis no fundo escuro
 
 # Posições (0-based) das colunas A:V da planilha
 COL = {
@@ -128,7 +128,7 @@ def extract(rows: list) -> tuple:
         strike = parse_number(r[COL["strike"]])
         if not np.isfinite(strike) or strike <= 0:
             continue
-        rec = {"strike": strike}
+        rec = {"strike": strike, "vencimento": parse_expiration(r[0] if r else "")}
         for key, idx in COL.items():
             if key == "strike":
                 continue
@@ -140,8 +140,33 @@ def extract(rows: list) -> tuple:
             "Não encontrei strikes válidos. Confira se os dados estão no mesmo "
             "formato da planilha (calls A:K, Strike na coluna L, puts M:V)."
         )
-    df = pd.DataFrame(records).fillna(0.0)
+    df = pd.DataFrame(records)
+    numericas = [c for c in df.columns if c != "vencimento"]
+    df[numericas] = df[numericas].fillna(0.0)
     return spot, df
+
+
+def parse_expiration(value) -> str:
+    """Coluna A: serial do Excel (46366), data ou texto. Retorna 'AAAA-MM-DD' ou o texto."""
+    if value is None:
+        return ""
+    s = str(value).strip()
+    if not s:
+        return ""
+    try:
+        serial = float(s.replace(",", "."))
+        if 20000 < serial < 80000:  # serial de data do Excel
+            from datetime import date, timedelta
+            return (date(1899, 12, 30) + timedelta(days=int(serial))).isoformat()
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            from datetime import datetime
+            return datetime.strptime(s[:10], fmt).date().isoformat()
+        except ValueError:
+            continue
+    return s
 
 
 def _norm_inv(p: float) -> float:
@@ -206,20 +231,25 @@ def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
     d = res.dropna(subset=[col])
     colors = [UP if v >= 0 else DOWN for v in d[col]]
     fig = go.Figure(go.Bar(
-        x=d["strike"], y=d[col], marker_color=colors,
+        x=d["strike"], y=d[col],
+        marker=dict(color=colors, opacity=1.0,
+                    line=dict(color=colors, width=1.2)),
         hovertemplate="Strike %{x:,.0f}<br>%{y:,.0f}<extra></extra>"))
-    fig.add_vline(x=spot, line_color="#ffffff", line_dash="dash",
+    fig.add_vline(x=spot, line_color="#ffffff", line_width=2.5, line_dash="dash",
                   annotation_text="Spot", annotation_position="top")
     if call_wall:
-        fig.add_vline(x=call_wall, line_color=UP, line_dash="dashdot",
+        fig.add_vline(x=call_wall, line_color=UP, line_width=2.5, line_dash="dashdot",
                       annotation_text="Call Wall", annotation_position="top")
     if put_wall:
-        fig.add_vline(x=put_wall, line_color=DOWN, line_dash="dashdot",
+        fig.add_vline(x=put_wall, line_color=DOWN, line_width=2.5, line_dash="dashdot",
                       annotation_text="Put Wall", annotation_position="top")
     fig.update_layout(
         title=title, xaxis_title="Strike", height=430,
         template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(255,255,255,0.02)", margin=dict(l=10, r=10, t=50, b=10),
+        plot_bgcolor="rgba(255,255,255,0.06)", margin=dict(l=10, r=10, t=50, b=10),
+        font=dict(color="#ffffff", size=13),
+        xaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.45)"),
+        yaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.55)", zerolinewidth=1.5),
         showlegend=False)
     return fig
 
@@ -273,10 +303,24 @@ def main() -> None:
         st.warning("Informe o spot do QQQ para calcular GEX/DEX/Vanna.")
         return
 
+    vencimentos = sorted(v for v in df["vencimento"].dropna().unique() if str(v).strip())
+    if len(vencimentos) > 1:
+        escolha = st.selectbox(
+            "Vencimento para analisar",
+            options=vencimentos + ["Todos os vencimentos (somar)"],
+            index=0, key="vencimento",
+            help="O arquivo tem vários vencimentos; escolha qual entra nos gráficos.")
+        if escolha != "Todos os vencimentos (somar)":
+            df = df[df["vencimento"] == escolha].reset_index(drop=True)
+    elif vencimentos:
+        st.caption(f"Vencimento: **{vencimentos[0]}**")
+
     with st.expander(f"Prévia dos dados importados ({len(df)} strikes)", expanded=False):
         st.dataframe(df.head(20), hide_index=True, use_container_width=True)
 
     res = compute(df, spot)
+    if len(vencimentos) > 1 and escolha == "Todos os vencimentos (somar)":
+        res = res.groupby("strike", as_index=False).sum(numeric_only=True)
     s = summary(res, spot)
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("QQQ spot", f"{s['spot']:,.2f}")
