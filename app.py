@@ -257,21 +257,29 @@ def summary(res: pd.DataFrame, spot: float) -> dict:
     idx_put = int(np.argmin(res["gex"].values))
     call_wall = float(res["strike"].iloc[idx_call])
     put_wall = float(res["strike"].iloc[idx_put])
-    # GAMMA ZERO (gamma flip): strike onde o GEX acumulado cruza o zero;
-    # acima dele o regime é positivo, abaixo é negativo (interpolado)
+    # GAMMA ZERO (gamma flip): strike onde o GEX acumulado cruza o zero
+    # (interpolado). Strikes de cauda com GEX = 0 deixam o acumulado em zero
+    # no início — isso NÃO é cruzamento, então só valem mudanças de sinal
+    # entre valores não nulos. Se houver mais de um cruzamento, vale o mais
+    # próximo do spot, que é a virada de regime relevante para o preço.
     ordenado = res.sort_values("strike")
     acum = ordenado["gex"].cumsum().values
     strikes_ord = ordenado["strike"].values
-    gamma_flip = None
-    for i in range(1, len(acum)):
-        if acum[i - 1] == 0:
-            gamma_flip = float(strikes_ord[i - 1]); break
-        if (acum[i - 1] < 0 < acum[i]) or (acum[i - 1] > 0 > acum[i]):
-            frac = abs(acum[i - 1]) / (abs(acum[i - 1]) + abs(acum[i]))
-            gamma_flip = float(strikes_ord[i - 1] + frac * (strikes_ord[i] - strikes_ord[i - 1]))
-            break
+    cruzamentos = []
+    anterior = None  # (strike, acumulado) do último ponto não nulo
+    for strike_i, acum_i in zip(strikes_ord, acum):
+        if acum_i == 0:
+            continue
+        if anterior is not None and (anterior[1] < 0 < acum_i or anterior[1] > 0 > acum_i):
+            frac = abs(anterior[1]) / (abs(anterior[1]) + abs(acum_i))
+            cruzamentos.append(float(anterior[0] + frac * (strike_i - anterior[0])))
+        anterior = (strike_i, acum_i)
+    gamma_flip = min(cruzamentos, key=lambda s: abs(s - spot)) if cruzamentos else None
+    # Regime no spot = sinal do GEX acumulado até o spot. Não basta olhar se
+    # o spot está acima/abaixo da linha: o cruzamento pode ser de + para −.
+    acum_no_spot = float(res.loc[res["strike"] <= spot, "gex"].sum())
     return {"spot": spot, "call_wall": call_wall, "put_wall": put_wall,
-            "gamma_flip": gamma_flip,
+            "gamma_flip": gamma_flip, "acum_no_spot": acum_no_spot,
             "net_dex": net_dex, "net_vex": net_vex, "net_gex": float(res["gex"].sum())}
 
 
@@ -294,7 +302,7 @@ def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
                       annotation_text="Put Wall", annotation_position="top")
     if gamma_flip:
         fig.add_vline(x=gamma_flip, line_color="#ffd600", line_width=3, line_dash="solid",
-                      annotation_text="Gamma Zero", annotation_position="bottom")
+                      annotation_text="Gamma Flip (vol call/put)", annotation_position="bottom")
     fig.update_layout(
         title=title, xaxis_title="Strike", height=430,
         template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
@@ -392,7 +400,7 @@ def main() -> None:
     c3.metric("Put Wall", f"{s['put_wall']:,.0f}")
     c4.metric("Net DEX", f"{s['net_dex']:,.0f}")
     c5.metric("Net VEX", f"{s['net_vex']:,.0f}")
-    c6.metric("Gamma Zero", f"{s['gamma_flip']:,.1f}" if s["gamma_flip"] else "—")
+    c6.metric("Gamma Flip (vol call/put)", f"{s['gamma_flip']:,.1f}" if s["gamma_flip"] else "—")
 
     st.plotly_chart(bar_chart(res, "gex", "GEX — Gamma por strike", spot,
                               s["call_wall"], s["put_wall"], s["gamma_flip"]),
