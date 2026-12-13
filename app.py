@@ -257,12 +257,25 @@ def summary(res: pd.DataFrame, spot: float) -> dict:
     idx_put = int(np.argmin(res["gex"].values))
     call_wall = float(res["strike"].iloc[idx_call])
     put_wall = float(res["strike"].iloc[idx_put])
+    # GAMMA FLIP: strike onde o GEX acumulado cruza o zero (interpolado)
+    ordenado = res.sort_values("strike")
+    acum = ordenado["gex"].cumsum().values
+    strikes_ord = ordenado["strike"].values
+    gamma_flip = None
+    for i in range(1, len(acum)):
+        if acum[i - 1] == 0:
+            gamma_flip = float(strikes_ord[i - 1]); break
+        if (acum[i - 1] < 0 < acum[i]) or (acum[i - 1] > 0 > acum[i]):
+            frac = abs(acum[i - 1]) / (abs(acum[i - 1]) + abs(acum[i]))
+            gamma_flip = float(strikes_ord[i - 1] + frac * (strikes_ord[i] - strikes_ord[i - 1]))
+            break
     return {"spot": spot, "call_wall": call_wall, "put_wall": put_wall,
+            "gamma_flip": gamma_flip,
             "net_dex": net_dex, "net_vex": net_vex, "net_gex": float(res["gex"].sum())}
 
 
 def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
-              call_wall=None, put_wall=None) -> go.Figure:
+              call_wall=None, put_wall=None, gamma_flip=None) -> go.Figure:
     d = res.dropna(subset=[col])
     colors = [UP if v >= 0 else DOWN for v in d[col]]
     fig = go.Figure(go.Bar(
@@ -278,6 +291,9 @@ def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
     if put_wall:
         fig.add_vline(x=put_wall, line_color=DOWN, line_width=2.5, line_dash="dashdot",
                       annotation_text="Put Wall", annotation_position="top")
+    if gamma_flip:
+        fig.add_vline(x=gamma_flip, line_color="#ffd600", line_width=3, line_dash="solid",
+                      annotation_text="Gamma Flip", annotation_position="bottom")
     fig.update_layout(
         title=title, xaxis_title="Strike", height=430,
         template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
@@ -375,36 +391,14 @@ def main() -> None:
     c3.metric("Put Wall", f"{s['put_wall']:,.0f}")
     c4.metric("Net DEX", f"{s['net_dex']:,.0f}")
     c5.metric("Net VEX", f"{s['net_vex']:,.0f}")
-    c6.metric("GEX acumulado (total)", f"{s['net_gex']:,.0f}")
+    c6.metric("Gamma Flip", f"{s['gamma_flip']:,.1f}" if s["gamma_flip"] else "—")
 
     st.plotly_chart(bar_chart(res, "gex", "GEX — Gamma por strike", spot,
-                              s["call_wall"], s["put_wall"]),
+                              s["call_wall"], s["put_wall"], s["gamma_flip"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_gex")
-    d_acum = res.sort_values("strike")
-    fig_acum = go.Figure(go.Scatter(
-        x=d_acum["strike"], y=d_acum["gex_acumulado"], mode="lines",
-        line=dict(color="#00e5ff", width=3), fill="tozeroy",
-        fillcolor="rgba(0,229,255,0.15)",
-        hovertemplate="Strike %{x:,.0f}<br>GEX acumulado %{y:,.0f}<extra></extra>"))
-    fig_acum.add_vline(x=spot, line_color="#ffffff", line_width=2.5, line_dash="dash",
-                       annotation_text="Spot", annotation_position="top")
-    fig_acum.add_vline(x=s["call_wall"], line_color=UP, line_width=2.5, line_dash="dashdot",
-                       annotation_text="Call Wall", annotation_position="top")
-    fig_acum.add_vline(x=s["put_wall"], line_color=DOWN, line_width=2.5, line_dash="dashdot",
-                       annotation_text="Put Wall", annotation_position="top")
-    fig_acum.update_layout(
-        title="GEX ACUMULADO — soma por strike (cruzamento do zero = virada de regime)",
-        xaxis_title="Strike", height=430, template="plotly_dark",
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(255,255,255,0.06)",
-        margin=dict(l=10, r=10, t=50, b=10), font=dict(color="#ffffff", size=13),
-        xaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.45)"),
-        yaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.55)", zerolinewidth=1.5),
-        showlegend=False)
-    st.plotly_chart(fig_acum, use_container_width=True,
-                    config={"displayModeBar": False}, key="chart_gex_acumulado")
-    st.plotly_chart(bar_chart(res, "dex", "DEX — Delta por strike", spot, s["call_wall"], s["put_wall"]),
+    st.plotly_chart(bar_chart(res, "dex", "DEX — Delta por strike", spot, s["call_wall"], s["put_wall"], s["gamma_flip"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_dex")
-    st.plotly_chart(bar_chart(res, "vex_chart", "VANNA (VEX) — por strike", spot, s["call_wall"], s["put_wall"]),
+    st.plotly_chart(bar_chart(res, "vex_chart", "VANNA (VEX) — por strike", spot, s["call_wall"], s["put_wall"], s["gamma_flip"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_vex")
 
     st.download_button(
