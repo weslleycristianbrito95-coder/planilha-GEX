@@ -249,16 +249,13 @@ def summary(res: pd.DataFrame, spot: float) -> dict:
     head = res.iloc[:196]
     net_dex = float(head["dex_call"].sum() + head["dex_put"].sum())
     net_vex = float(head["vex"].sum())
-    # CALL/PUT WALL: INDEX(L5:L250, MATCH(MAX/MIN(Y4:Y250), Y4:Y250, 0))
-    gex_range = res["gex"].iloc[:247]
-    strikes = res["strike"].tolist()
-
-    def wall(idx):
-        pos = idx + 1  # L5 começa uma linha depois de Y4, como na planilha
-        return float(strikes[pos]) if pos < len(strikes) else float(strikes[idx])
-
-    call_wall = wall(int(np.argmax(gex_range.values)))
-    put_wall = wall(int(np.argmin(gex_range.values)))
+    # CALL WALL = strike da maior barra positiva do GEX líquido;
+    # PUT WALL  = strike da maior barra negativa (mais abaixo de zero).
+    # Sem deslocamento: a linha cai exatamente sobre a maior "escora" do gráfico.
+    idx_call = int(np.argmax(res["gex"].values))
+    idx_put = int(np.argmin(res["gex"].values))
+    call_wall = float(res["strike"].iloc[idx_call])
+    put_wall = float(res["strike"].iloc[idx_put])
     return {"spot": spot, "call_wall": call_wall, "put_wall": put_wall,
             "net_dex": net_dex, "net_vex": net_vex, "net_gex": float(res["gex"].sum())}
 
@@ -381,9 +378,9 @@ def main() -> None:
     st.plotly_chart(bar_chart(res, "gex", "GEX — Gamma por strike", spot,
                               s["call_wall"], s["put_wall"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_gex")
-    st.plotly_chart(bar_chart(res, "dex", "DEX — Delta por strike", spot),
+    st.plotly_chart(bar_chart(res, "dex", "DEX — Delta por strike", spot, s["call_wall"], s["put_wall"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_dex")
-    st.plotly_chart(bar_chart(res, "vex_chart", "VANNA (VEX) — por strike", spot),
+    st.plotly_chart(bar_chart(res, "vex_chart", "VANNA (VEX) — por strike", spot, s["call_wall"], s["put_wall"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_vex")
 
     st.download_button(
