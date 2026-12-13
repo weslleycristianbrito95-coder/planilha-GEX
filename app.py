@@ -257,7 +257,8 @@ def summary(res: pd.DataFrame, spot: float) -> dict:
     idx_put = int(np.argmin(res["gex"].values))
     call_wall = float(res["strike"].iloc[idx_call])
     put_wall = float(res["strike"].iloc[idx_put])
-    # GAMMA FLIP: strike onde o GEX acumulado cruza o zero (interpolado)
+    # GAMMA ZERO (gamma flip): strike onde o GEX acumulado cruza o zero;
+    # acima dele o regime é positivo, abaixo é negativo (interpolado)
     ordenado = res.sort_values("strike")
     acum = ordenado["gex"].cumsum().values
     strikes_ord = ordenado["strike"].values
@@ -293,7 +294,7 @@ def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
                       annotation_text="Put Wall", annotation_position="top")
     if gamma_flip:
         fig.add_vline(x=gamma_flip, line_color="#ffd600", line_width=3, line_dash="solid",
-                      annotation_text="Gamma Flip", annotation_position="bottom")
+                      annotation_text="Gamma Zero", annotation_position="bottom")
     fig.update_layout(
         title=title, xaxis_title="Strike", height=430,
         template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
@@ -391,7 +392,7 @@ def main() -> None:
     c3.metric("Put Wall", f"{s['put_wall']:,.0f}")
     c4.metric("Net DEX", f"{s['net_dex']:,.0f}")
     c5.metric("Net VEX", f"{s['net_vex']:,.0f}")
-    c6.metric("Gamma Flip", f"{s['gamma_flip']:,.1f}" if s["gamma_flip"] else "—")
+    c6.metric("Gamma Zero", f"{s['gamma_flip']:,.1f}" if s["gamma_flip"] else "—")
 
     st.plotly_chart(bar_chart(res, "gex", "GEX — Gamma por strike", spot,
                               s["call_wall"], s["put_wall"], s["gamma_flip"]),
