@@ -21,8 +21,12 @@ Cálculos replicados das fórmulas da planilha (colunas W:AK):
 """
 from __future__ import annotations
 
+import base64
 import csv
 import io
+import json
+import urllib.request
+from datetime import datetime
 import math
 import re
 from pathlib import Path
@@ -311,6 +315,80 @@ def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
     return fig
 
 
+# ---------------------------------------------------------------- histórico
+# Arquivos enviados ficam salvos e sobrevivem ao fechar o app.
+# No Streamlit Cloud o disco é temporário: para persistir de verdade, o
+# histórico vai para o próprio repositório do GitHub (pasta "historico/"),
+# usando os secrets GITHUB_TOKEN e GITHUB_REPO ("usuario/repositorio").
+# Sem secrets, salva em pasta local (funciona rodando no seu computador).
+HIST_DIR = Path(__file__).with_name("historico_local")
+
+
+def _gh_config():
+    try:
+        token = st.secrets.get("GITHUB_TOKEN", "")
+        repo = st.secrets.get("GITHUB_REPO", "")
+    except Exception:
+        token, repo = "", ""
+    return token, repo
+
+
+def _gh_request(method, path, payload=None):
+    token, repo = _gh_config()
+    url = f"https://api.github.com/repos/{repo}/contents/{path}"
+    data = json.dumps(payload).encode() if payload else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode() or "{}")
+
+
+def historico_salvar(nome, dados: bytes) -> str:
+    carimbo = datetime.now().strftime("%Y%m%d-%H%M%S")
+    nome_final = f"{carimbo}_{re.sub(r'[^A-Za-z0-9._-]', '_', nome)}"
+    token, repo = _gh_config()
+    if token and repo:
+        _gh_request("PUT", f"historico/{nome_final}", {
+            "message": f"Histórico: {nome_final}",
+            "content": base64.b64encode(dados).decode()})
+        return f"Salvo no GitHub: historico/{nome_final}"
+    HIST_DIR.mkdir(exist_ok=True)
+    (HIST_DIR / nome_final).write_bytes(dados)
+    return f"Salvo localmente: {nome_final} (configure GITHUB_TOKEN/GITHUB_REPO nos secrets para persistir na nuvem)"
+
+
+def historico_listar() -> list:
+    token, repo = _gh_config()
+    if token and repo:
+        try:
+            itens = _gh_request("GET", "historico")
+            return sorted((i["name"] for i in itens if i["type"] == "file"), reverse=True)
+        except Exception:
+            return []
+    if HIST_DIR.exists():
+        return sorted((f.name for f in HIST_DIR.iterdir() if f.is_file()), reverse=True)
+    return []
+
+
+def historico_carregar(nome) -> bytes:
+    token, repo = _gh_config()
+    if token and repo:
+        item = _gh_request("GET", f"historico/{nome}")
+        return base64.b64decode(item["content"])
+    return (HIST_DIR / nome).read_bytes()
+
+
+def historico_excluir(nome) -> None:
+    token, repo = _gh_config()
+    if token and repo:
+        item = _gh_request("GET", f"historico/{nome}")
+        _gh_request("DELETE", f"historico/{nome}",
+                    {"message": f"Excluir do histórico: {nome}", "sha": item["sha"]})
+    else:
+        (HIST_DIR / nome).unlink(missing_ok=True)
+
+
 def main() -> None:
     st.set_page_config(page_title="QQQ GEX / DEX / Vanna", layout="wide")
     st.title("QQQ — GEX · DEX · Vanna")
@@ -332,6 +410,10 @@ def main() -> None:
         enviado = st.form_submit_button("Calcular GEX / DEX / Vanna")
     if enviado:
         if up is not None:
+            try:
+                st.success(historico_salvar(up.name, up.getvalue()))
+            except Exception as exc:
+                st.warning(f"Não consegui salvar no histórico: {exc}")
             rows = parse_upload(up.name, up.getvalue())
         elif text.strip():
             rows = parse_text(text)
@@ -343,6 +425,21 @@ def main() -> None:
     elif rows is not None:
         st.session_state["rows"] = rows
     rows = st.session_state.get("rows")
+
+    arquivos = historico_listar()
+    with st.expander(f"Histórico de arquivos salvos ({len(arquivos)})", expanded=False):
+        if not arquivos:
+            st.caption("Nenhum arquivo salvo ainda. Todo upload é guardado aqui automaticamente.")
+        for nome in arquivos:
+            col_nome, col_abrir, col_excluir = st.columns([6, 1, 1])
+            col_nome.write(nome)
+            if col_abrir.button("Abrir", key=f"abrir_{nome}"):
+                rows = parse_upload(nome, historico_carregar(nome))
+                st.session_state["rows"] = rows
+            if col_excluir.button("Excluir", key=f"excluir_{nome}"):
+                historico_excluir(nome)
+                st.success(f"Excluído da nuvem: {nome}")
+                st.rerun()
 
     if not rows:
         st.info("Importe os dados ou clique em **Usar dados de exemplo** para ver os gráficos.")
