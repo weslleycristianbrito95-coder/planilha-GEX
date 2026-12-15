@@ -19,11 +19,11 @@ Cálculos replicados das fórmulas da planilha (colunas W:AK):
   Vanna put  = -pdf(d1p) * (d1p - IV_put)  / IV_put  * OI_put
   VEX = Vanna call - Vanna put   (gráfico exclui strikes com IV = 0, como na planilha)
 
-Net Premium Flow (gráfico "NET PREMIUM FLOW" da planilha): não há fórmula.
+Net Premium Flow (gráfico "NET PREMIUM FLOW" da planilha "+Grafico SEMANAL QQQ"): não há fórmula.
   série calls = coluna D ("Net" das calls), direto do dado importado
   série puts  = coluna O ("Net" das puts),  direto do dado importado
   As duas séries são plotadas por strike (coluna L), sem multiplicar por
-  volume, open interest ou 100 — igual às séries D e O do gráfico da planilha.
+  volume, open interest ou 100 — igual às séries D e O do gráfico da "+Grafico SEMANAL QQQ".
 """
 from __future__ import annotations
 
@@ -325,7 +325,7 @@ def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
 
 def net_premium_chart(res: pd.DataFrame, spot: float,
                       call_wall=None, put_wall=None) -> go.Figure:
-    """Réplica do gráfico NET PREMIUM FLOW da planilha: duas séries por strike,
+    """Réplica do gráfico NET PREMIUM FLOW da planilha "+Grafico SEMANAL QQQ": duas séries por strike,
     Net das calls (coluna D, verde) e Net das puts (coluna O, vermelho),
     direto do dado importado, sem nenhum cálculo sobre os valores."""
     fig = go.Figure()
@@ -554,7 +554,7 @@ def main() -> None:
         "Cálculos replicados das fórmulas da planilha grafico QQQ (GEX/DEX usam "
         "Gamma/Delta × Open Interest × Volume; Vanna exclui strikes com IV = 0 no gráfico; "
         "Net Premium Flow plota direto o Net das calls da coluna D e o Net das puts da "
-        "coluna O por strike, sem fórmula, igual ao gráfico da planilha).")
+        "coluna O por strike, sem fórmula, igual ao gráfico da planilha +Grafico SEMANAL QQQ).")
 
 
 if __name__ == "__main__":
