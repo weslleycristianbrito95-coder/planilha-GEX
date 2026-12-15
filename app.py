@@ -522,6 +522,14 @@ def main() -> None:
     elif vencimentos:
         st.caption(f"Vencimento: **{vencimentos[0]}**")
 
+    # Para cada vencimento, busca até a linha 500 da planilha: como os dados
+    # começam na linha 4, são os primeiros 497 strikes de cada vencimento,
+    # usados no cálculo e nos gráficos.
+    if len(vencimentos) > 1 and escolha == "Todos os vencimentos (somar)":
+        df = df.groupby("vencimento", group_keys=False).head(497).reset_index(drop=True)
+    else:
+        df = df.head(497).reset_index(drop=True)
+
     with st.expander(f"Prévia dos dados importados ({len(df)} strikes)", expanded=False):
         st.dataframe(df.head(20), hide_index=True, use_container_width=True)
 
