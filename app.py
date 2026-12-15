@@ -257,11 +257,11 @@ def compute(df: pd.DataFrame, spot: float) -> pd.DataFrame:
 
 
 def summary(res: pd.DataFrame, spot: float) -> dict:
-    """Cartões iguais aos da planilha (mesmos intervalos das fórmulas)."""
-    # NET DEX = SUM(AB4:AB199)+SUM(AC4:AC199); NET VEX = SUM(AK4:AK199)
-    head = res.iloc[:196]
-    net_dex = float(head["dex_call"].sum() + head["dex_put"].sum())
-    net_vex = float(head["vex"].sum())
+    """Cartões calculados com todos os strikes do vencimento, sem corte."""
+    # NET DEX e NET VEX somam todos os strikes do vencimento selecionado,
+    # inclusive os que ficavam fora do corte de 196 linhas.
+    net_dex = float(res["dex_call"].sum() + res["dex_put"].sum())
+    net_vex = float(res["vex"].sum())
     # CALL WALL = strike da maior barra positiva do GEX líquido;
     # PUT WALL  = strike da maior barra negativa (mais abaixo de zero).
     # Sem deslocamento: a linha cai exatamente sobre a maior "escora" do gráfico.
