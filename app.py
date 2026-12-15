@@ -1,4 +1,4 @@
-"""QQQ GEX / DEX / Vanna — réplica dos cálculos da planilha "grafico QQQ".
+"""QQQ GEX / DEX / Vanna / Net Premium Flow — réplica da planilha "grafico QQQ".
 
 Importação igual à planilha: cole (ou envie CSV/XLSX) os dados da cadeia de
 opções no mesmo formato que preenche até a coluna V da Página1:
@@ -18,6 +18,12 @@ Cálculos replicados das fórmulas da planilha (colunas W:AK):
   Vanna call = -pdf(d1c) * (d1c - IV_call) / IV_call * OI_call
   Vanna put  = -pdf(d1p) * (d1p - IV_put)  / IV_put  * OI_put
   VEX = Vanna call - Vanna put   (gráfico exclui strikes com IV = 0, como na planilha)
+
+Net Premium Flow (gráfico "NET PREMIUM FLOW" da planilha): não há fórmula.
+  série calls = coluna D ("Net" das calls), direto do dado importado
+  série puts  = coluna O ("Net" das puts),  direto do dado importado
+  As duas séries são plotadas por strike (coluna L), sem multiplicar por
+  volume, open interest ou 100 — igual às séries D e O do gráfico da planilha.
 """
 from __future__ import annotations
 
@@ -42,8 +48,10 @@ UP, DOWN = "#00ff88", "#ff2d55"  # verde/vermelho vivos, bem visíveis no fundo 
 
 # Posições (0-based) das colunas A:V da planilha
 COL = {
+    "call_net": 3,  # coluna D: "Net" das calls (série do Net Premium Flow)
     "call_volume": 6, "call_iv": 7, "call_delta": 8, "call_gamma": 9, "call_oi": 10,
     "strike": 11,
+    "put_net": 14,  # coluna O: "Net" das puts (série do Net Premium Flow)
     "put_volume": 17, "put_iv": 18, "put_delta": 19, "put_gamma": 20, "put_oi": 21,
 }
 EXPECTED_HEADERS = {11: "Strike", 10: "Open Interest", 21: "Open Interest"}
@@ -315,6 +323,38 @@ def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
     return fig
 
 
+def net_premium_chart(res: pd.DataFrame, spot: float,
+                      call_wall=None, put_wall=None) -> go.Figure:
+    """Réplica do gráfico NET PREMIUM FLOW da planilha: duas séries por strike,
+    Net das calls (coluna D, verde) e Net das puts (coluna O, vermelho),
+    direto do dado importado, sem nenhum cálculo sobre os valores."""
+    fig = go.Figure()
+    fig.add_bar(x=res["strike"], y=res["call_net"], name="Net calls (coluna D)",
+                marker=dict(color=UP, opacity=1.0, line=dict(color=UP, width=1.2)),
+                hovertemplate="Strike %{x:,.0f}<br>Net calls %{y:,.2f}<extra></extra>")
+    fig.add_bar(x=res["strike"], y=res["put_net"], name="Net puts (coluna O)",
+                marker=dict(color=DOWN, opacity=1.0, line=dict(color=DOWN, width=1.2)),
+                hovertemplate="Strike %{x:,.0f}<br>Net puts %{y:,.2f}<extra></extra>")
+    fig.add_vline(x=spot, line_color="#ffffff", line_width=2.5, line_dash="dash",
+                  annotation_text="Spot", annotation_position="top")
+    if call_wall:
+        fig.add_vline(x=call_wall, line_color=UP, line_width=2.5, line_dash="dashdot",
+                      annotation_text="Call Wall", annotation_position="top")
+    if put_wall:
+        fig.add_vline(x=put_wall, line_color=DOWN, line_width=2.5, line_dash="dashdot",
+                      annotation_text="Put Wall", annotation_position="top")
+    fig.update_layout(
+        title="NET PREMIUM FLOW — Net calls x puts por strike",
+        xaxis_title="Strike", yaxis_title="Net", height=430, barmode="group",
+        template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(255,255,255,0.06)", margin=dict(l=10, r=10, t=50, b=10),
+        font=dict(color="#ffffff", size=13),
+        xaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.45)"),
+        yaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.55)", zerolinewidth=1.5),
+        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5))
+    return fig
+
+
 # ---------------------------------------------------------------- histórico
 # Arquivos enviados ficam salvos e sobrevivem ao fechar o app.
 # No Streamlit Cloud o disco é temporário: para persistir de verdade, o
@@ -390,8 +430,8 @@ def historico_excluir(nome) -> None:
 
 
 def main() -> None:
-    st.set_page_config(page_title="QQQ GEX / DEX / Vanna", layout="wide")
-    st.title("QQQ — GEX · DEX · Vanna")
+    st.set_page_config(page_title="QQQ GEX / DEX / Vanna / Net Premium Flow", layout="wide")
+    st.title("QQQ — GEX · DEX · Vanna · Net Premium Flow")
     st.caption(
         "Cole os dados da cadeia de opções no mesmo formato da planilha "
         "(até a coluna V: calls A:K, Strike em L, puts M:V) ou envie o arquivo CSV/XLSX.")
@@ -407,7 +447,7 @@ def main() -> None:
         with tab_upload:
             up = st.file_uploader("Arquivo CSV ou XLSX no formato da planilha",
                                   type=["csv", "xlsx", "xls", "txt"], key="upload")
-        enviado = st.form_submit_button("Calcular GEX / DEX / Vanna")
+        enviado = st.form_submit_button("Calcular GEX / DEX / Vanna / Net Premium Flow")
     if enviado:
         if up is not None:
             try:
@@ -454,7 +494,7 @@ def main() -> None:
     spot = st.number_input("Spot do QQQ (B2 da planilha)", min_value=0.0,
                            value=float(spot) if np.isfinite(spot) else 0.0, step=0.01, key="spot")
     if spot <= 0:
-        st.warning("Informe o spot do QQQ para calcular GEX/DEX/Vanna.")
+        st.warning("Informe o spot do QQQ para calcular GEX/DEX/Vanna/Net Premium Flow.")
         return
 
     vencimentos = sorted(v for v in df["vencimento"].dropna().unique() if str(v).strip())
@@ -503,14 +543,18 @@ def main() -> None:
                     use_container_width=True, config={"displayModeBar": False}, key="chart_dex")
     st.plotly_chart(bar_chart(res, "vex_chart", "VANNA (VEX) — por strike", spot, s["call_wall"], s["put_wall"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_vex")
+    st.plotly_chart(net_premium_chart(res, spot, s["call_wall"], s["put_wall"]),
+                    use_container_width=True, config={"displayModeBar": False}, key="chart_net_premium")
 
     st.download_button(
         "Baixar resultados por strike (CSV)",
         data=res.to_csv(index=False).encode("utf-8"),
-        file_name="qqq_gex_dex_vanna.csv", mime="text/csv")
+        file_name="qqq_gex_dex_vanna_netpremium.csv", mime="text/csv")
     st.caption(
         "Cálculos replicados das fórmulas da planilha grafico QQQ (GEX/DEX usam "
-        "Gamma/Delta × Open Interest × Volume; Vanna exclui strikes com IV = 0 no gráfico).")
+        "Gamma/Delta × Open Interest × Volume; Vanna exclui strikes com IV = 0 no gráfico; "
+        "Net Premium Flow plota direto o Net das calls da coluna D e o Net das puts da "
+        "coluna O por strike, sem fórmula, igual ao gráfico da planilha).")
 
 
 if __name__ == "__main__":
