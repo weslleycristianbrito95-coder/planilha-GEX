@@ -323,35 +323,36 @@ def bar_chart(res: pd.DataFrame, col: str, title: str, spot: float,
     return fig
 
 
-def net_premium_chart(res: pd.DataFrame, spot: float,
-                      call_wall=None, put_wall=None) -> go.Figure:
-    """Réplica do gráfico NET PREMIUM FLOW da planilha "+Grafico SEMANAL QQQ": duas séries por strike,
-    Net das calls (coluna D, verde) e Net das puts (coluna O, vermelho),
-    direto do dado importado, sem nenhum cálculo sobre os valores."""
+def net_premium_chart(res: pd.DataFrame) -> go.Figure:
+    """Réplica do gráfico NET PREMIUM FLOW da planilha "+Grafico SEMANAL QQQ":
+    duas séries por strike, Net das calls (coluna D, verde) e Net das puts
+    (coluna O, vermelho), direto do dado importado, sem nenhum cálculo sobre
+    os valores. Visual igual ao da planilha: fundo preto, strikes em ordem
+    decrescente (maior à esquerda), legenda CALL/PUT e barras finas."""
+    d = res.sort_values("strike", ascending=False)
+    strikes = [f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}" for v in d["strike"]]
     fig = go.Figure()
-    fig.add_bar(x=res["strike"], y=res["call_net"], name="Net calls (coluna D)",
-                marker=dict(color=UP, opacity=1.0, line=dict(color=UP, width=1.2)),
-                hovertemplate="Strike %{x:,.0f}<br>Net calls %{y:,.2f}<extra></extra>")
-    fig.add_bar(x=res["strike"], y=res["put_net"], name="Net puts (coluna O)",
-                marker=dict(color=DOWN, opacity=1.0, line=dict(color=DOWN, width=1.2)),
-                hovertemplate="Strike %{x:,.0f}<br>Net puts %{y:,.2f}<extra></extra>")
-    fig.add_vline(x=spot, line_color="#ffffff", line_width=2.5, line_dash="dash",
-                  annotation_text="Spot", annotation_position="top")
-    if call_wall:
-        fig.add_vline(x=call_wall, line_color=UP, line_width=2.5, line_dash="dashdot",
-                      annotation_text="Call Wall", annotation_position="top")
-    if put_wall:
-        fig.add_vline(x=put_wall, line_color=DOWN, line_width=2.5, line_dash="dashdot",
-                      annotation_text="Put Wall", annotation_position="top")
+    fig.add_bar(x=strikes, y=d["call_net"], name="CALL",
+                marker=dict(color="#00ff00", opacity=1.0,
+                            line=dict(color="#00ff00", width=1)),
+                hovertemplate="Strike %{x}<br>CALL %{y:,.2f}<extra></extra>")
+    fig.add_bar(x=strikes, y=d["put_net"], name="PUT",
+                marker=dict(color="#ff0000", opacity=1.0,
+                            line=dict(color="#ff0000", width=1)),
+                hovertemplate="Strike %{x}<br>PUT %{y:,.2f}<extra></extra>")
     fig.update_layout(
-        title="NET PREMIUM FLOW — Net calls x puts por strike",
-        xaxis_title="Strike", yaxis_title="Net", height=430, barmode="group",
-        template="plotly_dark", paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(255,255,255,0.06)", margin=dict(l=10, r=10, t=50, b=10),
+        title=dict(text="NET PREMIUM FLOW", x=0.01, xanchor="left"),
+        height=430, barmode="group", bargap=0.35, bargroupgap=0.1,
+        template="plotly_dark", paper_bgcolor="#000000", plot_bgcolor="#000000",
+        margin=dict(l=10, r=10, t=60, b=10),
         font=dict(color="#ffffff", size=13),
-        xaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.45)"),
-        yaxis=dict(gridcolor="rgba(255,255,255,0.18)", zerolinecolor="rgba(255,255,255,0.55)", zerolinewidth=1.5),
-        legend=dict(orientation="h", yanchor="top", y=-0.12, xanchor="center", x=0.5))
+        xaxis=dict(type="category", categoryorder="array", categoryarray=strikes,
+                   tickangle=-90, tickfont=dict(size=11),
+                   showgrid=False, zeroline=False),
+        yaxis=dict(gridcolor="rgba(255,255,255,0.35)",
+                   zerolinecolor="rgba(255,255,255,0.8)", zerolinewidth=1.5),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02,
+                    xanchor="center", x=0.55, font=dict(size=14)))
     return fig
 
 
@@ -543,7 +544,7 @@ def main() -> None:
                     use_container_width=True, config={"displayModeBar": False}, key="chart_dex")
     st.plotly_chart(bar_chart(res, "vex_chart", "VANNA (VEX) — por strike", spot, s["call_wall"], s["put_wall"]),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_vex")
-    st.plotly_chart(net_premium_chart(res, spot, s["call_wall"], s["put_wall"]),
+    st.plotly_chart(net_premium_chart(res),
                     use_container_width=True, config={"displayModeBar": False}, key="chart_net_premium")
 
     st.download_button(
